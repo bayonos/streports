@@ -1,30 +1,24 @@
 
-# Stage 1: Build React + Vite frontend
-FROM node:20-alpine AS builder
+FROM node:20-alpine
 
 WORKDIR /app
 
+# Copy package files
 COPY package*.json ./
 
+# Install dependencies
 RUN npm ci
 
+# Copy source code
 COPY . .
 
+# Build Vite frontend
 RUN npm run build
 
+# Production mode
+ENV NODE_ENV=production
 
-# Stage 2: Production Nginx
-FROM nginx:alpine
+# Vite preview server
+EXPOSE 4173
 
-# Remove default Nginx configuration
-RUN rm /etc/nginx/conf.d/default.conf
-
-# Add custom Nginx configuration
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-
-# Copy Vite production build
-COPY --from=builder /app/dist /usr/share/nginx/html
-
-EXPOSE 80
-
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["npm", "run", "preview", "--", "--host", "0.0.0.0"]
