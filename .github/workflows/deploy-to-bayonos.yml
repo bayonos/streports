@@ -1,0 +1,106 @@
+name: Deploy to BayonOS (GHCR)
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  APP_NAME: bayonos-app-streports-fronted
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Login to GitHub Container Registry (ghcr.io)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & Push Image to GitHub (Live Logs -> BayonOS)
+        env:
+          BAYONOS_ACCESS_KEY: ${{ secrets.BAYONOS_ACCESS_KEY }}
+          BAYONOS_API_URL: ${{ secrets.BAYONOS_API_URL }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -o pipefail
+          REPO_LOWER="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${REPO_LOWER}:${IMAGE_TAG}"
+          IMAGE_LATEST="ghcr.io/${REPO_LOWER}:latest"
+          echo "GHCR_IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          BAYONOS_LOGS_URL="${BAYONOS_API_URL%/}/api/v1/ci-logs"
+
+          send_log() {
+            curl --silent --max-time 8 --request POST "$BAYONOS_LOGS_URL" \
+              --header "Authorization: Bearer $BAYONOS_ACCESS_KEY" \
+              --header "Content-Type: application/json" \
+              --data "$1" >/dev/null || true
+          }
+
+          stream_cmd() {
+            local stage="$1"; shift
+            local progress="$1"; shift
+            send_log "$(jq -n --arg app "$APP_NAME" --arg stage "$stage" --arg sha "$IMAGE_TAG" --argjson p "$progress" \
+              '{app_name:$app, provider:"github", stage:$stage, commit_sha:$sha, progress:$p}')"
+            set +e
+            "$@" 2>&1 | {
+              buf=""; count=0; last_ts=$(date +%s)
+              while IFS= read -r line; do
+                echo "$line"
+                buf+="${line}"$'\n'
+                count=$((count + 1))
+                now=$(date +%s)
+                if [ "$count" -ge 12 ] || [ $((now - last_ts)) -ge 2 ]; then
+                  send_log "$(jq -n --arg app "$APP_NAME" --arg text "$buf" --arg sha "$IMAGE_TAG" \
+                    '{app_name:$app, provider:"github", text:$text, commit_sha:$sha}')"
+                  buf=""; count=0; last_ts=$now
+                fi
+              done
+              if [ -n "$buf" ]; then
+                send_log "$(jq -n --arg app "$APP_NAME" --arg text "$buf" --arg sha "$IMAGE_TAG" \
+                  '{app_name:$app, provider:"github", text:$text, commit_sha:$sha}')"
+              fi
+            }
+            rc=${PIPESTATUS[0]}
+            set -e
+            if [ "$rc" -ne 0 ]; then
+              send_log "$(jq -n --arg app "$APP_NAME" --arg stage "$stage" --arg sha "$IMAGE_TAG" \
+                '{app_name:$app, provider:"github", stage:$stage, status:"failed", commit_sha:$sha, progress:100}')"
+              exit "$rc"
+            fi
+          }
+
+          send_log "$(jq -n --arg app "$APP_NAME" --arg sha "$IMAGE_TAG" --arg url "$GITHUB_RUN_URL" \
+            '{app_name:$app, provider:"github", stage:"Starting GitHub Actions -> GHCR build", commit_sha:$sha, run_url:$url, reset:true, progress:10}')"
+
+          stream_cmd "Building Docker image" 35 docker build --progress=plain --tag "$IMAGE" --tag "$IMAGE_LATEST" .
+          stream_cmd "Pushing image to GitHub Container Registry (ghcr.io)" 70 bash -c 'docker push "$1" && docker push "$2"' _ "$IMAGE" "$IMAGE_LATEST"
+
+      - name: Trigger BayonOS Pull & Rollout (No BayonOS Build)
+        env:
+          BAYONOS_ACCESS_KEY: ${{ secrets.BAYONOS_ACCESS_KEY }}
+          BAYONOS_API_URL: ${{ secrets.BAYONOS_API_URL }}
+        run: |
+          RESP=$(curl --fail-with-body --silent --show-error \
+            --request POST "${BAYONOS_API_URL%/}/api/v1/deployments" \
+            --header "Authorization: Bearer $BAYONOS_ACCESS_KEY" \
+            --header "Content-Type: application/json" \
+            --data "$(jq -n \
+              --arg app_name "$APP_NAME" \
+              --arg image "$GHCR_IMAGE" \
+              --arg commit_sha "$IMAGE_TAG" \
+              '{app_name: $app_name, image: $image, commit_sha: $commit_sha}')")
+          echo "$RESP"
+          DEP_ID=$(echo "$RESP" | jq -r '.deployment_id')
+          echo "Triggered deployment: $DEP_ID"
