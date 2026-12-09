@@ -1,6 +1,5 @@
-# syntax=docker/dockerfile:1
 
-# Stage 1: Build
+# Build stage
 FROM node:20-alpine AS builder
 
 WORKDIR /app
@@ -9,20 +8,19 @@ COPY package*.json ./
 RUN npm ci
 
 COPY . .
-
-# VITE_API_URL is read from the committed .env file at build time
-# and embedded into the JS bundle. No Supabase variables are needed.
 RUN npm run build
 
+# Production stage
+FROM node:20-alpine
 
-# Stage 2: Production - static files served by Nginx
-FROM nginx:1.27-alpine AS production
+WORKDIR /app
 
-COPY --from=builder /app/dist /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+RUN npm install -g serve
 
-EXPOSE 80
+COPY --from=builder /app/dist ./dist
 
-# Keep the nginx image's default startup: its entrypoint needs root
-# to prepare /var/cache/nginx, then nginx drops to the nginx user itself.
-CMD ["nginx", "-g", "daemon off;"]
+ENV NODE_ENV=production
+
+EXPOSE 4173
+
+CMD ["serve", "-s", "dist", "-l", "4173"]
