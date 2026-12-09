@@ -10,11 +10,8 @@ RUN npm ci
 
 COPY . .
 
-# Vite embeds these into the bundle at BUILD time.
-# No Supabase variables - this app uses its own REST API only.
-ARG VITE_API_URL
-ENV VITE_API_URL=$VITE_API_URL
-
+# VITE_API_URL is read from the committed .env file at build time
+# and embedded into the JS bundle. No Supabase variables are needed.
 RUN npm run build
 
 
@@ -26,7 +23,6 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 
 EXPOSE 80
 
-# Run as unprivileged nginx user (K8s securityContext friendly)
-USER 101
-
+# Keep the nginx image's default startup: its entrypoint needs root
+# to prepare /var/cache/nginx, then nginx drops to the nginx user itself.
 CMD ["nginx", "-g", "daemon off;"]

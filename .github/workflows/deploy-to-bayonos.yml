@@ -88,8 +88,8 @@ jobs:
           send_log "$(jq -n --arg app "$APP_NAME" --arg sha "$IMAGE_TAG" --arg url "$GITHUB_RUN_URL" \
             '{app_name:$app, provider:"github", stage:"Starting GitHub Actions -> GHCR build", commit_sha:$sha, run_url:$url, reset:true, progress:10}')"
 
+          # VITE_API_URL comes from the committed .env file (build-time value)
           stream_cmd "Building Docker image" 35 docker build --progress=plain \
-            --build-arg VITE_API_URL="${{ vars.VITE_API_URL || secrets.VITE_API_URL }}" \
             --tag "$IMAGE" --tag "$IMAGE_LATEST" .
           stream_cmd "Pushing image to GitHub Container Registry (ghcr.io)" 70 bash -c 'docker push "$1" && docker push "$2"' _ "$IMAGE" "$IMAGE_LATEST"
 
