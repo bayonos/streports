@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 
 # Stage 1: Build
 FROM node:20-alpine AS builder
@@ -8,20 +9,24 @@ COPY package*.json ./
 RUN npm ci
 
 COPY . .
+
+# Vite embeds these into the bundle at BUILD time.
+# No Supabase variables - this app uses its own REST API only.
+ARG VITE_API_URL
+ENV VITE_API_URL=$VITE_API_URL
+
 RUN npm run build
 
 
-# Stage 2: Production
-FROM node:20-alpine AS production
+# Stage 2: Production - static files served by Nginx
+FROM nginx:1.27-alpine AS production
 
-WORKDIR /app
+COPY --from=builder /app/dist /usr/share/nginx/html
+COPY nginx.conf /etc/nginx/conf.d/default.conf
 
-RUN npm install -g serve
+EXPOSE 80
 
-COPY --from=builder /app/dist ./dist
+# Run as unprivileged nginx user (K8s securityContext friendly)
+USER 101
 
-ENV NODE_ENV=production
-
-EXPOSE 4173
-
-CMD ["serve", "-s", "dist", "-l", "4173"]
+CMD ["nginx", "-g", "daemon off;"]

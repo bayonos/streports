@@ -5,6 +5,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: deploy-bayonos-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
   packages: write
@@ -84,7 +88,9 @@ jobs:
           send_log "$(jq -n --arg app "$APP_NAME" --arg sha "$IMAGE_TAG" --arg url "$GITHUB_RUN_URL" \
             '{app_name:$app, provider:"github", stage:"Starting GitHub Actions -> GHCR build", commit_sha:$sha, run_url:$url, reset:true, progress:10}')"
 
-          stream_cmd "Building Docker image" 35 docker build --progress=plain --tag "$IMAGE" --tag "$IMAGE_LATEST" .
+          stream_cmd "Building Docker image" 35 docker build --progress=plain \
+            --build-arg VITE_API_URL="${{ vars.VITE_API_URL || secrets.VITE_API_URL }}" \
+            --tag "$IMAGE" --tag "$IMAGE_LATEST" .
           stream_cmd "Pushing image to GitHub Container Registry (ghcr.io)" 70 bash -c 'docker push "$1" && docker push "$2"' _ "$IMAGE" "$IMAGE_LATEST"
 
       - name: Trigger BayonOS Pull & Rollout (No BayonOS Build)
